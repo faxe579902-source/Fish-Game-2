@@ -47,6 +47,7 @@
       background: #111528; color: #fff; font-size: 15px; outline: none;
     }
     input:focus { border-color: var(--accent); }
+    .id-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
     button {
       border: 0; border-radius: 11px; padding: 12px 15px;
       background: #0284c7; color: #fff; font-size: 14px;
@@ -56,6 +57,8 @@
     button:hover:not(:disabled) { background: #0369a1; }
     button:active:not(:disabled) { transform: scale(0.98); }
     button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .small-btn { width: auto; padding: 12px 12px; background: #334155; font-size: 13px; }
+    .small-btn:hover:not(:disabled) { background: #475569; }
     .cast-btn {
       margin-top: 10px; min-height: 54px; font-size: 17px;
       background: linear-gradient(135deg, #10b981, #059669);
@@ -78,6 +81,16 @@
     .player-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       flex-wrap: wrap;
+    }
+    .id-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--accent2); padding: 4px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; margin-top: 6px;
+    }
+    .copy-chip {
+      background: #292e49; color: #fff; width: auto; padding: 3px 8px;
+      font-size: 11px; border-radius: 7px;
     }
     .coin-pill {
       background: rgba(255, 207, 112, 0.16); border: 1px solid rgba(255, 207, 112, 0.45);
@@ -163,16 +176,23 @@
       <p class="subtitle">Tangkap ikan langka, upgrade kapal-tas-kail, dan jadi raja terkaya!</p>
     </header>
 
-    <!-- LOGIN AWAL: NOMOR WHATSAPP & NAMA -->
+    <!-- LOGIN AWAL: ID ACAK UNIK & NAMA -->
     <section id="loginPanel" class="panel">
-      <h2 class="section-title">📱 Masuk Pemain</h2>
-      <label for="waInput">Bikin ID kalian(1-12)</label>
-      <input id="waInput" type="tel" autocomplete="tel" placeholder="123456789012">
+      <h2 class="section-title">🆔 Akun Pemain</h2>
+      <p class="muted" style="margin: 0 0 8px;">
+        ID dibuat acak agar tidak bentrok dengan pemain lain. Simpan/ingat ID kamu jika ingin login di perangkat lain!
+      </p>
+
+      <label for="idInput">ID Pemain (acak otomatis atau masukkan ID lama)</label>
+      <div class="id-row">
+        <input id="idInput" maxlength="16" autocomplete="off" placeholder="JM-XXXXXXXX">
+        <button id="regenIdBtn" type="button" class="small-btn">🎲 Acak ID</button>
+      </div>
 
       <label for="nameInput">Nama pemain (2–16 karakter)</label>
       <input id="nameInput" maxlength="16" minlength="2" autocomplete="nickname" placeholder="Contoh: Raka">
 
-      <button id="loginBtn" style="margin-top: 12px;">MASUK KE LAUT</button>
+      <button id="loginBtn" style="margin-top: 12px;">SIMPAN & MASUK GAME</button>
       <p id="status" class="status">Memuat Firebase...</p>
     </section>
 
@@ -183,10 +203,15 @@
           <div>
             <div id="playerNameLabel" style="font-weight: 800; font-size: 16px;">-</div>
             <div id="gearLabel" class="muted" style="margin-top: 2px;">-</div>
+            <div class="id-badge">
+              <span>ID: <strong id="playerIdBadge">-</strong></span>
+              <button id="copyIdBtn" type="button" class="copy-chip">Salin</button>
+              <button id="switchAccountBtn" type="button" class="copy-chip">Ganti Akun</button>
+            </div>
           </div>
           <div class="coin-pill">🪙 <span id="coinsLabel">0</span></div>
         </div>
-        <p id="gameStatus" class="status good">Siap melempar kail!</p>
+        <p id="gameStatus" class="status good">Siap melempar kail! Progres tersimpan otomatis ke database.</p>
       </section>
 
       <section class="panel">
@@ -220,7 +245,7 @@
         <div id="shopView" class="list-scroll hidden"></div>
       </section>
 
-      <!-- LEADERBOARD RAJA TERKAYA (HANYA NAMA & KOIN, TANPA NOMOR WA) -->
+      <!-- LEADERBOARD RAJA TERKAYA (HANYA NAMA & KOIN) -->
       <section class="panel">
         <h2 class="section-title">👑 Leaderboard Raja Terkaya</h2>
         <p class="muted" style="margin: 0 0 8px;">Peringkat teratas berdasarkan koin • diperbarui otomatis</p>
@@ -238,6 +263,7 @@
     "use strict";
 
     const $ = (id) => document.getElementById(id);
+    const STORAGE_KEY = "juragan_mancing_saved_account_v1";
 
     // 10 IKAN: 1-5 sering didapat & koin kecil, 6-10 langka & koin besar
     const FISH_LIST = [
@@ -312,7 +338,7 @@
     let auth = null;
     let db = null;
     let currentUser = null;
-    let playerKey = "";
+    let playerId = "";
     let leaderboardRef = null;
     let fishingBusy = false;
 
@@ -351,21 +377,68 @@
       setter(prefix + " (" + code + "): " + message + hint, "bad");
     }
 
-    function normalizeWa(raw) {
-      let digits = raw.replace(/\D/g, "");
-      if (digits.startsWith("62")) digits = "0" + digits.slice(2);
-      return digits;
+    function generateRandomId() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const bytes = new Uint8Array(8);
+      if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+      let code = "JM-";
+      for (let i = 0; i < bytes.length; i++) {
+        code += chars[bytes[i] % chars.length];
+      }
+      return code;
+    }
+
+    function cleanId(raw) {
+      return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
     }
 
     function cleanName(raw) {
       return raw.trim().replace(/\s+/g, " ");
     }
 
+    function readSavedLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.id === "string" && typeof parsed.name === "string") {
+          return parsed;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function writeSavedLocal(id, name) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ id, name }));
+      } catch (_) {}
+    }
+
+    function clearSavedLocal() {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+    }
+
+    async function findUniqueRandomId() {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = generateRandomId();
+        const snap = await db.ref("players/" + candidate).once("value");
+        if (!snap.exists()) return candidate;
+      }
+      return generateRandomId() + Math.floor(Math.random() * 90 + 10);
+    }
+
     function renderLeaderboard(snapshot) {
       const rows = [];
       snapshot.forEach((child) => {
         const val = child.val() || {};
-        // Sengaja hanya mengambil name & coins (nomor WA tidak pernah ditampilkan)
         rows.push({
           key: child.key,
           name: typeof val.name === "string" && val.name ? val.name : "Pemain",
@@ -396,7 +469,7 @@
 
         const nameSpan = document.createElement("span");
         nameSpan.className = "player-name";
-        nameSpan.textContent = item.name + (item.key === playerKey ? " (Kamu)" : "");
+        nameSpan.textContent = item.name + (item.key === playerId ? " (Kamu)" : "");
 
         const pts = document.createElement("span");
         pts.className = "points";
@@ -417,7 +490,7 @@
     }
 
     async function saveProfile() {
-      if (!db || !currentUser || !playerKey) return;
+      if (!db || !currentUser || !playerId) return;
       const payload = {
         name: profile.name,
         coins: Number(profile.coins) || 0,
@@ -426,7 +499,8 @@
         hookLv: Number(profile.hookLv) || 1,
         bag: Array.isArray(profile.bag) ? profile.bag : []
       };
-      await db.ref("players/" + playerKey).set(payload);
+      await db.ref("players/" + playerId).set(payload);
+      writeSavedLocal(playerId, profile.name);
     }
 
     function updateUI() {
@@ -435,6 +509,7 @@
       const hook = HOOKS[profile.hookLv - 1] || HOOKS[0];
 
       $("playerNameLabel").textContent = "👑 " + profile.name;
+      $("playerIdBadge").textContent = playerId;
       $("gearLabel").textContent =
         `Kapal Lv.${boat.lv} ${boat.name} • Tas Lv.${bag.lv} • Kail Lv.${hook.lv}`;
       $("coinsLabel").textContent = (Number(profile.coins) || 0).toLocaleString("id-ID");
@@ -442,7 +517,6 @@
       $("bagCount").textContent = String(profile.bag.length);
       $("bagCap").textContent = String(bag.cap);
 
-      // Render Tas
       const bagList = $("bagList");
       bagList.replaceChildren();
       if (!profile.bag.length) {
@@ -633,12 +707,12 @@
       }
     }
 
-    async function login() {
-      const wa = normalizeWa($("waInput").value);
-      const name = cleanName($("nameInput").value);
+    async function enterGame(customId, customName) {
+      const id = cleanId(customId || $("idInput").value);
+      const name = cleanName(customName || $("nameInput").value);
 
-      if (!/^08\d{7,12}$/.test(wa)) {
-        setLoginStatus("Masukkan nomor WhatsApp valid (contoh: 081234567890).", "bad");
+      if (!/^[A-Z0-9-]{5,16}$/.test(id)) {
+        setLoginStatus("ID tidak valid. Gunakan 5–16 karakter huruf/angka atau klik Acak ID.", "bad");
         return;
       }
       if (name.length < 2 || name.length > 16) {
@@ -651,23 +725,24 @@
       }
 
       $("loginBtn").disabled = true;
-      $("waInput").disabled = true;
+      $("regenIdBtn").disabled = true;
+      $("idInput").disabled = true;
       $("nameInput").disabled = true;
-      setLoginStatus("Menghubungkan ke Firebase...");
+      setLoginStatus("Menghubungkan & memuat data dari Firebase...");
 
       try {
         if (!auth.currentUser) {
           await auth.signInAnonymously();
         }
         currentUser = auth.currentUser;
-        playerKey = "wa_" + wa;
+        playerId = id;
 
-        const ref = db.ref("players/" + playerKey);
+        const ref = db.ref("players/" + playerId);
         const snap = await ref.once("value");
         if (snap.exists()) {
           const saved = snap.val() || {};
           profile = {
-            name: name,
+            name: name || saved.name || "Pemain",
             coins: Number(saved.coins) || 0,
             boatLv: Math.min(10, Math.max(1, Number(saved.boatLv) || 1)),
             bagLv: Math.min(10, Math.max(1, Number(saved.bagLv) || 1)),
@@ -683,18 +758,64 @@
         $("gameArea").classList.remove("hidden");
         updateUI();
         startLeaderboard();
+        setGameStatus(`Selamat datang, ${profile.name}! ID ${playerId} tersimpan otomatis.`);
       } catch (err) {
         $("loginBtn").disabled = false;
-        $("waInput").disabled = false;
+        $("regenIdBtn").disabled = false;
+        $("idInput").disabled = false;
         $("nameInput").disabled = false;
         showFirebaseError(setLoginStatus, "Gagal masuk", err);
       }
     }
 
-    $("loginBtn").addEventListener("click", login);
-    $("nameInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !$("loginBtn").disabled) login();
+    $("regenIdBtn").addEventListener("click", async () => {
+      if (!db) {
+        $("idInput").value = generateRandomId();
+        return;
+      }
+      $("regenIdBtn").disabled = true;
+      try {
+        $("idInput").value = await findUniqueRandomId();
+        setLoginStatus("ID acak baru dibuat. Jangan lupa simpan/ingat ID ini!", "good");
+      } catch (_) {
+        $("idInput").value = generateRandomId();
+      } finally {
+        $("regenIdBtn").disabled = false;
+      }
     });
+
+    $("loginBtn").addEventListener("click", () => enterGame());
+    $("nameInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !$("loginBtn").disabled) enterGame();
+    });
+    $("idInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !$("loginBtn").disabled) enterGame();
+    });
+
+    $("copyIdBtn").addEventListener("click", async () => {
+      if (!playerId) return;
+      try {
+        await navigator.clipboard.writeText(playerId);
+        setGameStatus(`ID ${playerId} disalin ke clipboard! Simpan untuk login ulang.`);
+      } catch (_) {
+        setGameStatus(`ID kamu: ${playerId} — catat atau ingat ID ini untuk login ulang.`);
+      }
+    });
+
+    $("switchAccountBtn").addEventListener("click", () => {
+      if (fishingBusy) return;
+      clearSavedLocal();
+      $("gameArea").classList.add("hidden");
+      $("loginPanel").classList.remove("hidden");
+      $("loginBtn").disabled = false;
+      $("regenIdBtn").disabled = false;
+      $("idInput").disabled = false;
+      $("nameInput").disabled = false;
+      $("idInput").value = generateRandomId();
+      $("nameInput").value = "";
+      setLoginStatus("Siap masuk dengan akun lain atau buat ID acak baru.", "good");
+    });
+
     $("castBtn").addEventListener("click", castLine);
     $("sellAllBtn").addEventListener("click", sellAll);
 
@@ -712,31 +833,44 @@
       $("bagView").classList.add("hidden");
     });
 
-    try {
-      setLoginStatus("Memeriksa Firebase SDK...");
-      if (typeof firebase === "undefined") {
-        throw new Error("Firebase SDK tidak termuat. Periksa koneksi internet.");
+    (async () => {
+      try {
+        setLoginStatus("Memeriksa Firebase SDK...");
+        if (typeof firebase === "undefined") {
+          throw new Error("Firebase SDK tidak termuat. Periksa koneksi internet.");
+        }
+
+        // GANTI DENGAN KONFIGURASI PROYEK FIREBASE KAMU
+        const firebaseConfig = {
+          apiKey: "GANTI_API_KEY",
+          authDomain: "GANTI_PROJECT_ID.firebaseapp.com",
+          databaseURL: "https://GANTI_PROJECT_ID-default-rtdb.firebaseio.com",
+          projectId: "GANTI_PROJECT_ID",
+          storageBucket: "GANTI_PROJECT_ID.firebasestorage.app",
+          messagingSenderId: "GANTI_SENDER_ID",
+          appId: "GANTI_APP_ID"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        auth = firebase.auth();
+        db = firebase.database();
+
+        const savedLocal = readSavedLocal();
+        if (savedLocal && savedLocal.id && savedLocal.name) {
+          $("idInput").value = savedLocal.id;
+          $("nameInput").value = savedLocal.name;
+          setLoginStatus("Akun tersimpan ditemukan (" + savedLocal.id + "). Masuk otomatis...", "good");
+          await enterGame(savedLocal.id, savedLocal.name);
+        } else {
+          $("idInput").value = await findUniqueRandomId();
+          setLoginStatus("Firebase siap. ID acak sudah dibuat — isi nama lalu klik SIMPAN & MASUK GAME.", "good");
+        }
+      } catch (err) {
+        if (!$("idInput").value) $("idInput").value = generateRandomId();
+        showFirebaseError(setLoginStatus, "Inisialisasi Firebase gagal", err);
+        $("loginBtn").disabled = true;
       }
-
-      // GANTI DENGAN KONFIGURASI PROYEK FIREBASE KAMU
-      const firebaseConfig = {
-        apiKey: "AIzaSyDi6dbsidsXfn6VU6_2gbw3VbMt0C3Lxv8",
-        authDomain: "fish-game-d7078.firebaseapp.com",
-        databaseURL: "https://fish-game-d7078-default-rtdb.firebaseio.com",
-        projectId: "fish-game-d7078",
-        storageBucket: "game-d7078.firebasestorage.app",
-        messagingSenderId: "549903639273",
-        appId: "1:549903639273:web:8f800082989304620b8678"
-      };
-
-      firebase.initializeApp(firebaseConfig);
-      auth = firebase.auth();
-      db = firebase.database();
-      setLoginStatus("Firebase siap. Masukkan nomor WA & nama lalu tekan MASUK KE LAUT.", "good");
-    } catch (err) {
-      showFirebaseError(setLoginStatus, "Inisialisasi Firebase gagal", err);
-      $("loginBtn").disabled = true;
-    }
+    })();
   })();
   </script>
 </body>
